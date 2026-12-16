@@ -1,0 +1,8 @@
+{
+  "uuid": "inverted-cursor@musou1500.github.io",
+  "name": "Inverted Cursor",
+  "description": "Renders the mouse cursor in the inverted color of the background and enlarges it when shaken.",
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.inverted-cursor",
+  "url": "https://github.com/musou1500/gnome-shell-extension-inverted-cursor"
+}

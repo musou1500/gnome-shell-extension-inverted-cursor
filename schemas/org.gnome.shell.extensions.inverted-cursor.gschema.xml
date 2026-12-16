@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.inverted-cursor"
+          path="/org/gnome/shell/extensions/inverted-cursor/">
+    <key name="invert-enabled" type="b">
+      <default>true</default>
+      <summary>Invert cursor color</summary>
+      <description>Render the mouse cursor body using the opposite color of the background underneath it.</description>
+    </key>
+    <key name="outline-enabled" type="b">
+      <default>true</default>
+      <summary>Keep dark outline</summary>
+      <description>Draw a dark outline around the inverted cursor so it stays visible over mid-gray backgrounds.</description>
+    </key>
+    <key name="shake-enabled" type="b">
+      <default>true</default>
+      <summary>Shake to enlarge</summary>
+      <description>Temporarily enlarge the mouse cursor when shaken rapidly back and forth.</description>
+    </key>
+    <key name="shake-scale" type="d">
+      <default>2.5</default>
+      <range min="1.5" max="5.0"/>
+      <summary>Enlarged cursor scale</summary>
+      <description>Scale factor applied to the cursor while shaken.</description>
+    </key>
+    <key name="shake-threshold" type="i">
+      <default>220</default>
+      <range min="80" max="600"/>
+      <summary>Shake distance threshold (px)</summary>
+      <description>Minimum cursor travel distance within the detection window to trigger enlargement. Lower values are more sensitive.</description>
+    </key>
+    <key name="shake-duration" type="i">
+      <default>700</default>
+      <range min="200" max="3000"/>
+      <summary>Hold duration (ms)</summary>
+      <description>How long the enlarged cursor stays large after shaking stops.</description>
+    </key>
+  </schema>
+</schemalist>
