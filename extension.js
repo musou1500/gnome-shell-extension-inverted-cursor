@@ -21,6 +21,29 @@ const SHRINK_DURATION_MS = 260;
 const FRAGMENT_DECLARATIONS = `
 uniform float invert_light_body;
 uniform float outline_enabled;
+uniform float step_u;
+uniform float step_v;
+
+float ic_ray_reaches_outside(sampler2D tex, vec2 origin, vec2 dir, vec2 step_uv, float inv_light) {
+    for (int i = 1; i <= 7; i++) {
+        vec2 uv = origin + dir * step_uv * float(i);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+            return 1.0;
+
+        vec4 s = texture2D(tex, uv);
+        if (s.a < 0.65)
+            return 1.0;
+
+        vec3 s_straight = clamp(s.rgb / s.a, 0.0, 1.0);
+        float s_lum = dot(s_straight, vec3(0.299, 0.587, 0.114));
+        float s_dark = 1.0 - smoothstep(0.35, 0.65, s_lum);
+        float s_light = smoothstep(0.35, 0.65, s_lum);
+        float s_body = mix(s_dark, s_light, inv_light);
+        if (s.a >= 0.75 && s_body > 0.65)
+            return 0.0;
+    }
+    return 0.0;
+}
 `;
 
 const FRAGMENT_POST_CODE = `
@@ -32,17 +55,60 @@ const FRAGMENT_POST_CODE = `
     } else {
         vec3 straight = clamp(c.rgb / a, 0.0, 1.0);
         float lum = dot(straight, vec3(0.299, 0.587, 0.114));
+        float chroma = max(straight.r, max(straight.g, straight.b))
+                     - min(straight.r, min(straight.g, straight.b));
+        float colorMask = smoothstep(0.18, 0.35, chroma);
         // Suppress inversion on faint translucent drop-shadow pixels.
         float solid = smoothstep(0.40, 0.70, a);
         // Dark-body themes (Yaru, Adwaita, DMZ-Black): invert dark interior (lum < 0.5).
         // Light-body themes (DMZ-White, whiteglass): invert light interior (lum > 0.5).
         float darkMask = 1.0 - smoothstep(0.35, 0.65, lum);
         float lightMask = smoothstep(0.35, 0.65, lum);
-        float bodyOnly = mix(darkMask, lightMask, invert_light_body);
-        float isBody = mix(1.0, bodyOnly, outline_enabled) * solid;
-        float outAlpha = mix(a * 0.35, a, solid);
-        float invStrength = isBody * outAlpha;
-        cogl_color_out = vec4(invStrength, invStrength, invStrength, outAlpha);
+        float bodyMask = mix(darkMask, lightMask, invert_light_body);
+
+        // Distinguish outer border pixels from interior contrasting details
+        // (such as wait spinners, zoom +/-, copy +, or hand finger lines).
+        // Only outer border pixels stay dark; interior details blend toward DST
+        // so they contrast against the inverted (1 - DST) cursor body.
+        float outerOutline = 0.0;
+        if (outline_enabled > 0.5 && solid > 0.01 && bodyMask < 0.95 && colorMask < 0.95) {
+            vec2 uv = cogl_tex_coord0_in.st;
+            vec2 step_uv = vec2(step_u, step_v);
+            float hit = 0.0;
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(1.0, 0.0), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(-1.0, 0.0), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(0.0, 1.0), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(0.0, -1.0), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(0.7071, 0.7071), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(0.7071, -0.7071), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(-0.7071, 0.7071), step_uv, invert_light_body));
+            hit = max(hit, ic_ray_reaches_outside(cogl_sampler0, uv, vec2(-0.7071, -0.7071), step_uv, invert_light_body));
+            outerOutline = hit;
+        }
+
+        float monoSolid = solid * (1.0 - colorMask);
+        float invAlpha = bodyMask * monoSolid * a;
+        float outlineAlpha = (1.0 - bodyMask) * outerOutline * outline_enabled * monoSolid * a;
+        float shadowAlpha = (1.0 - solid) * a * 0.35;
+        float outAlpha = clamp(invAlpha + outlineAlpha + shadowAlpha, 0.0, 1.0);
+        cogl_color_out = vec4(invAlpha, invAlpha, invAlpha, outAlpha);
+    }
+}
+`;
+
+const COLOR_OVERLAY_POST_CODE = `
+{
+    vec4 c = cogl_color_out;
+    float a = c.a;
+    if (a <= 0.001) {
+        cogl_color_out = vec4(0.0);
+    } else {
+        vec3 straight = clamp(c.rgb / a, 0.0, 1.0);
+        float chroma = max(straight.r, max(straight.g, straight.b))
+                     - min(straight.r, min(straight.g, straight.b));
+        float colorMask = smoothstep(0.18, 0.35, chroma);
+        float solid = smoothstep(0.40, 0.70, a);
+        cogl_color_out = c * (colorMask * solid);
     }
 }
 `;
@@ -59,8 +125,11 @@ const InvertedCursorContent = GObject.registerClass({
         this._outlineEnabled = true;
         this._invertLightBody = false;
         this._pipeline = null;
+        this._colorPipeline = null;
         this._invertLightBodyLoc = -1;
         this._outlineEnabledLoc = -1;
+        this._stepULoc = -1;
+        this._stepVLoc = -1;
     }
 
     _textureScale() {
@@ -96,6 +165,13 @@ const InvertedCursorContent = GObject.registerClass({
             else
                 this._pipeline.set_layer_null_texture(0);
         }
+        if (this._colorPipeline) {
+            if (coglTexture)
+                this._colorPipeline.set_layer_texture(0, coglTexture);
+            else
+                this._colorPipeline.set_layer_null_texture(0);
+        }
+        this._syncTextureUniforms();
         this.invalidate();
 
         if (!oldTexture || !coglTexture ||
@@ -160,6 +236,22 @@ const InvertedCursorContent = GObject.registerClass({
                 this._outlineEnabled ? 1.0 : 0.0
             );
         }
+        this._syncTextureUniforms();
+    }
+
+    _syncTextureUniforms() {
+        if (!this._pipeline || !this._texture)
+            return;
+
+        const width = Math.max(1, this._texture.get_width());
+        const height = Math.max(1, this._texture.get_height());
+        const stepU = Math.max(1.0 / width, 1.0 / 48.0);
+        const stepV = Math.max(1.0 / height, 1.0 / 48.0);
+
+        if (this._stepULoc >= 0)
+            this._pipeline.set_uniform_1f(this._stepULoc, stepU);
+        if (this._stepVLoc >= 0)
+            this._pipeline.set_uniform_1f(this._stepVLoc, stepV);
     }
 
     _ensurePipeline(paintContext) {
@@ -187,11 +279,31 @@ const InvertedCursorContent = GObject.registerClass({
 
         this._invertLightBodyLoc = pipeline.get_uniform_location('invert_light_body');
         this._outlineEnabledLoc = pipeline.get_uniform_location('outline_enabled');
+        this._stepULoc = pipeline.get_uniform_location('step_u');
+        this._stepVLoc = pipeline.get_uniform_location('step_v');
         this._pipeline = pipeline;
+
+        const colorPipeline = Cogl.Pipeline.new(coglContext);
+        colorPipeline.set_layer_filters(
+            0,
+            Cogl.PipelineFilter.LINEAR,
+            Cogl.PipelineFilter.LINEAR
+        );
+        colorPipeline.set_layer_wrap_mode(0, Cogl.PipelineWrapMode.CLAMP_TO_EDGE);
+        const colorSnippet = Cogl.Snippet.new(
+            Cogl.SnippetHook.FRAGMENT,
+            '',
+            COLOR_OVERLAY_POST_CODE
+        );
+        colorPipeline.add_snippet(colorSnippet);
+        this._colorPipeline = colorPipeline;
+
         this._syncUniforms();
 
-        if (this._texture)
+        if (this._texture) {
             pipeline.set_layer_texture(0, this._texture);
+            colorPipeline.set_layer_texture(0, this._texture);
+        }
     }
 
     vfunc_get_preferred_size() {
@@ -223,16 +335,26 @@ const InvertedCursorContent = GObject.registerClass({
 
         this._ensurePipeline(paintContext);
         this._pipeline.set_layer_texture(0, this._texture);
+        this._colorPipeline.set_layer_texture(0, this._texture);
+        this._syncTextureUniforms();
+
+        const box = actor.get_content_box();
 
         const pipelineNode = new Clutter.PipelineNode(this._pipeline);
         pipelineNode.set_name('InvertedCursorContent');
         node.add_child(pipelineNode);
-        pipelineNode.add_texture_rectangle(actor.get_content_box(), 0, 0, 1, 1);
+        pipelineNode.add_texture_rectangle(box, 0, 0, 1, 1);
+
+        const colorNode = new Clutter.PipelineNode(this._colorPipeline);
+        colorNode.set_name('InvertedCursorColorOverlay');
+        node.add_child(colorNode);
+        colorNode.add_texture_rectangle(box, 0, 0, 1, 1);
     }
 
     destroy() {
         this._texture = null;
         this._pipeline = null;
+        this._colorPipeline = null;
     }
 });
 
