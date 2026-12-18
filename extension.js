@@ -392,6 +392,10 @@ export default class InvertedCursorExtension extends Extension {
         const backend = this._cursorRoot.get_context().get_backend();
         this._seat = backend.get_default_seat();
 
+        global.compositor.disable_unredirect();
+        this._seat.inhibit_unfocus();
+        this._cursorTracker.inhibit_cursor_visibility();
+
         this._applySettings();
         this._updateThemeMode();
         this._updatePosition(false);
@@ -425,10 +429,6 @@ export default class InvertedCursorExtension extends Extension {
         );
 
         this._raiseCursor();
-
-        global.compositor.disable_unredirect();
-        this._seat.inhibit_unfocus();
-        this._cursorTracker.inhibit_cursor_visibility();
     }
 
     disable() {
