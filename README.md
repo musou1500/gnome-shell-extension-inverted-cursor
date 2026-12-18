@@ -4,6 +4,8 @@ English | [日本語](README.ja.md)
 
 A GNOME Shell extension that renders the mouse cursor in the inverted color of the background and temporarily enlarges it when shaken rapidly.
 
+![Demo of Inverted Cursor showing dynamic color inversion across light, dark, and mid-gray backgrounds, plus shake-to-enlarge](assets/demo.gif)
+
 ## Features
 
 - **Background-Inverting Cursor**
