@@ -16,7 +16,7 @@
 
 ## 必要なもの
 
-- GNOME Shell 50
+- GNOME Shell 49 / 50 / 51（Wayland セッション）
 
 ## インストール
 
